@@ -1,0 +1,23 @@
+name = "pittcsc-verify-bot"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# Public values. The bot token, Brevo key and hash pepper are secrets --
+# see README, "Secrets".
+[vars]
+DISCORD_APPLICATION_ID = ""
+DISCORD_PUBLIC_KEY = ""
+BREVO_SENDER_EMAIL = "verify@steelhacks.org"
+BREVO_SENDER_NAME = "Pitt CSC"
+BREVO_REPLY_TO = "pittcsc@gmail.com"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pittcsc-verify"
+# Replace with the id printed by `wrangler d1 create pittcsc-verify`.
+# The placeholder is enough for local development.
+database_id = "00000000-0000-0000-0000-000000000000"
+
+# Nightly cleanup of expired codes and stale rate-limit rows.
+[triggers]
+crons = ["17 7 * * *"]

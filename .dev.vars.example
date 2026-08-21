@@ -1,0 +1,4 @@
+# Copy to .dev.vars for local `wrangler dev`. Never commit .dev.vars.
+DISCORD_TOKEN=
+BREVO_API_KEY=
+EMAIL_HASH_PEPPER=

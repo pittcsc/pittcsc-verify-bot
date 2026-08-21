@@ -1,0 +1,24 @@
+{
+  "name": "pittcsc-verify-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Discord bot that verifies members own a @pitt.edu address",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "register": "node scripts/register-commands.mjs",
+    "migrate:local": "wrangler d1 migrations apply pittcsc-verify --local",
+    "migrate:remote": "wrangler d1 migrations apply pittcsc-verify --remote",
+    "tail": "wrangler tail",
+    "test": "vitest run",
+    "check": "node scripts/local-check.mjs"
+  },
+  "dependencies": {
+    "discord-interactions": "^4.1.0"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8",
+    "wrangler": "^4.0.0"
+  }
+}
