@@ -19,9 +19,7 @@ AWS_REGION = "us-east-1"
 [[d1_databases]]
 binding = "DB"
 database_name = "pittcsc-verify"
-# Replace with the id printed by `wrangler d1 create pittcsc-verify`.
-# The placeholder is enough for local development.
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "8f4d100a-98f5-4686-a311-33268e7c516d"
 
 # Nightly cleanup of expired codes and stale rate-limit rows.
 [triggers]
