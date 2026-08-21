@@ -1,9 +1,24 @@
-// Brevo transactional send. Mirrors the request shape the SteelHacks site
-// already uses, with a sender dedicated to this bot so its API key can be
-// revoked on its own.
+// Verification mail. Two interchangeable transports sit behind one function so
+// the flow code never has to care which one is live: set MAIL_PROVIDER to
+// "brevo" (the default) or "ses".
 
-// Overridable so an integration test can point the bot at a local mail catcher.
-const DEFAULT_SEND_URL = 'https://api.brevo.com/v3/smtp/email';
+import { AwsClient } from 'aws4fetch';
+
+const DEFAULT_BREVO_URL = 'https://api.brevo.com/v3/smtp/email';
+
+/**
+ * Escapes the few characters that matter inside an HTML text node.
+ *
+ * @param {string} value Untrusted text.
+ * @return {string} Escaped text.
+ */
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 /**
  * Renders the verification code email.
@@ -30,18 +45,78 @@ function renderCodeEmail({ code, guildName, expiryMinutes }) {
 }
 
 /**
- * Escapes the few characters that matter inside an HTML text node.
+ * Sends through Brevo's transactional API.
  *
- * @param {string} value Untrusted text.
- * @return {string} Escaped text.
+ * @param {object} env The Worker environment.
+ * @param {object} message The rendered message.
+ * @return {Promise<void>} Resolves when Brevo accepts it.
  */
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+async function sendViaBrevo(env, message) {
+  const response = await fetch(env.BREVO_SEND_URL || DEFAULT_BREVO_URL, {
+    method: 'POST',
+    headers: {
+      'api-key': env.BREVO_API_KEY,
+      'content-type': 'application/json',
+      accept: 'application/json',
+    },
+    body: JSON.stringify({
+      sender: { name: message.senderName, email: message.senderEmail },
+      to: [{ email: message.to }],
+      replyTo: { name: message.senderName, email: message.replyTo },
+      subject: message.subject,
+      htmlContent: message.html,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`Brevo ${response.status}: ${await response.text().catch(() => '')}`);
+  }
 }
+
+/**
+ * Sends through the Amazon SES v2 API.
+ *
+ * SES is signed with SigV4, and its signing name is `ses` even though the host
+ * is `email.<region>.amazonaws.com`. aws4fetch would otherwise infer `email`
+ * from the hostname and every request would come back as a signature mismatch,
+ * so the service is pinned here.
+ *
+ * @param {object} env The Worker environment.
+ * @param {object} message The rendered message.
+ * @return {Promise<void>} Resolves when SES accepts it.
+ */
+async function sendViaSes(env, message) {
+  const region = env.AWS_REGION || 'us-east-1';
+  const endpoint = env.SES_ENDPOINT || `https://email.${region}.amazonaws.com`;
+
+  const client = new AwsClient({
+    accessKeyId: env.AWS_ACCESS_KEY_ID,
+    secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+    ...(env.AWS_SESSION_TOKEN ? { sessionToken: env.AWS_SESSION_TOKEN } : {}),
+    service: 'ses',
+    region,
+  });
+
+  const response = await client.fetch(`${endpoint}/v2/email/outbound-emails`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      FromEmailAddress: `${message.senderName} <${message.senderEmail}>`,
+      Destination: { ToAddresses: [message.to] },
+      ReplyToAddresses: [message.replyTo],
+      Content: {
+        Simple: {
+          Subject: { Charset: 'UTF-8', Data: message.subject },
+          Body: { Html: { Charset: 'UTF-8', Data: message.html } },
+        },
+      },
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`SES ${response.status}: ${await response.text().catch(() => '')}`);
+  }
+}
+
+const TRANSPORTS = { brevo: sendViaBrevo, ses: sendViaSes };
 
 /**
  * Sends a verification code to an address.
@@ -52,26 +127,20 @@ function escapeHtml(value) {
  * @param {string} params.code The six-digit code.
  * @param {string} params.guildName The requesting server's name.
  * @param {number} params.expiryMinutes Minutes until expiry.
- * @return {Promise<void>} Resolves when Brevo accepts the message.
+ * @return {Promise<void>} Resolves when the provider accepts the message.
  */
 export async function sendVerificationCode(env, { to, code, guildName, expiryMinutes }) {
-  const response = await fetch(env.BREVO_SEND_URL || DEFAULT_SEND_URL, {
-    method: 'POST',
-    headers: {
-      'api-key': env.BREVO_API_KEY,
-      'content-type': 'application/json',
-      accept: 'application/json',
-    },
-    body: JSON.stringify({
-      sender: { name: env.BREVO_SENDER_NAME, email: env.BREVO_SENDER_EMAIL },
-      to: [{ email: to }],
-      replyTo: { name: env.BREVO_SENDER_NAME, email: env.BREVO_REPLY_TO },
-      subject: `Your ${guildName} verification code`,
-      htmlContent: renderCodeEmail({ code, guildName, expiryMinutes }),
-    }),
-  });
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`Brevo ${response.status}: ${text}`);
+  const provider = (env.MAIL_PROVIDER || 'brevo').toLowerCase();
+  const send = TRANSPORTS[provider];
+  if (!send) {
+    throw new Error(`Unknown MAIL_PROVIDER "${provider}". Use "brevo" or "ses".`);
   }
+  await send(env, {
+    to,
+    senderName: env.MAIL_SENDER_NAME,
+    senderEmail: env.MAIL_SENDER_EMAIL,
+    replyTo: env.MAIL_REPLY_TO,
+    subject: `Your ${guildName} verification code`,
+    html: renderCodeEmail({ code, guildName, expiryMinutes }),
+  });
 }

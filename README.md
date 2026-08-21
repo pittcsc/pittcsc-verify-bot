@@ -5,9 +5,9 @@ domain, then hands them a role. Built for the Pitt CSC server and `@pitt.edu`,
 but the domain list is editable from a slash command, so adding CCAC or any
 other school later takes one message and no redeploy.
 
-It runs entirely on free infrastructure: a Cloudflare Worker on the free plan
-receives interactions, Cloudflare D1 stores state, and mail goes out through the
-Brevo account the SteelHacks site already uses.
+A Cloudflare Worker on the free plan receives interactions and Cloudflare D1
+stores state, both comfortably inside their free tiers. Mail goes out through
+either Brevo or Amazon SES, chosen with one environment variable.
 
 ## How it works
 
@@ -96,17 +96,53 @@ npm run migrate:remote
 
 ```bash
 npx wrangler secret put DISCORD_TOKEN
-npx wrangler secret put BREVO_API_KEY
 npx wrangler secret put EMAIL_HASH_PEPPER   # openssl rand -hex 32
 ```
 
-Generate a **new** API key in Brevo for this bot rather than reusing the
-website's, so it can be revoked on its own. Add `verify@steelhacks.org` under
-Brevo's senders; the domain is already authenticated there, so the address needs
-no mailbox of its own.
-
 Keep `EMAIL_HASH_PEPPER` safe and never rotate it casually. Changing it
 invalidates every stored hash, and everyone has to verify again.
+
+Then the mail provider, per the next section.
+
+### 3a. Mail
+
+`MAIL_PROVIDER` in `wrangler.toml` selects the transport. `MAIL_SENDER_EMAIL`,
+`MAIL_SENDER_NAME` and `MAIL_REPLY_TO` apply to both.
+
+**Brevo** (default):
+
+```bash
+npx wrangler secret put BREVO_API_KEY
+```
+
+Generate a **new** API key for this bot rather than reusing the website's, so it
+can be revoked on its own. Add the sender address under Brevo's senders;
+`steelhacks.org` is already authenticated there, so the address needs no mailbox
+of its own.
+
+**Amazon SES**: set `MAIL_PROVIDER = "ses"` and `AWS_REGION`, then:
+
+```bash
+npx wrangler secret put AWS_ACCESS_KEY_ID
+npx wrangler secret put AWS_SECRET_ACCESS_KEY
+```
+
+Use an IAM user whose policy allows nothing but `ses:SendEmail` on the one
+sending identity. Three things to know before switching:
+
+- **The sandbox will block this bot entirely.** New SES accounts, per region,
+  can only send to *verified* addresses, capped at 200 messages per 24 hours.
+  A verification bot exists to mail addresses it has never seen, so it cannot
+  work until you request production access from the SES console. AWS responds
+  within about 24 hours.
+- **Verify the sending domain and set up DKIM** before requesting production
+  access. It is what makes the request go through quickly.
+- **Watch bounces.** People typo their address, and a typo'd `@pitt.edu` hard
+  bounces. SES puts accounts under review past roughly a 5% bounce rate.
+
+The signing detail is already handled in `src/lib/email.js`: SES lives at
+`email.<region>.amazonaws.com` but signs as service `ses`, and getting that
+wrong is a signature mismatch on every single send.
 
 ### 4. Deploy, then point Discord at it
 
@@ -143,12 +179,17 @@ npm run dev       # local Worker against local D1
 npm run check     # drive the running Worker end to end
 ```
 
-`npm run check` is the interesting one. It stands up a mock that plays both
-Brevo and the Discord REST API, then pushes real Ed25519-signed interactions
+`npm run check` is the interesting one. It stands up a mock that plays Brevo,
+SES and the Discord REST API, then pushes real Ed25519-signed interactions
 through the Worker: signature handling, the admin commands, a full
 verify-and-get-a-role round trip, and every rejection path. On first run it
 writes a throwaway keypair and a `.dev.vars`, and asks you to restart the dev
 server.
+
+It exercises whichever provider `MAIL_PROVIDER` names, so flip it in `.dev.vars`
+and restart to check the other one. Under SES it also asserts the SigV4
+credential scope, which is the part that is easy to get silently wrong. No mail
+leaves the machine either way.
 
 Local D1 needs its tables too:
 
@@ -164,7 +205,7 @@ src/router.js       Dispatch by interaction type and custom_id
 src/db.js           Every D1 query
 src/commands/       /setup, /domain, /unverify
 src/flow/           The two verification steps
-src/lib/            Discord REST, Brevo, hashing, domain matching
+src/lib/            Discord REST, mail transports, hashing, domain matching
 ```
 
 ## Prior art

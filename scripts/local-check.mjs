@@ -30,11 +30,18 @@ if (!existsSync(KEY_PATH)) {
   writeFileSync('.dev.vars', [
     '# Written by scripts/local-check.mjs. Local only -- never commit this.',
     'DISCORD_TOKEN=fake-token-for-local-dev',
-    'BREVO_API_KEY=fake-brevo-key',
     'EMAIL_HASH_PEPPER=local-dev-pepper-not-a-secret',
     `DISCORD_PUBLIC_KEY=${publicKey}`,
     `DISCORD_API_BASE=http://127.0.0.1:${MOCK_PORT}`,
+    '',
+    '# Flip MAIL_PROVIDER to ses to exercise the other transport; both point at',
+    '# the mock, so no mail leaves the machine either way.',
+    'MAIL_PROVIDER=brevo',
+    'BREVO_API_KEY=fake-brevo-key',
     `BREVO_SEND_URL=http://127.0.0.1:${MOCK_PORT}/v3/smtp/email`,
+    'AWS_ACCESS_KEY_ID=AKIAFAKEFAKEFAKEFAKE',
+    'AWS_SECRET_ACCESS_KEY=fake-secret-key-for-local-signing-only',
+    `SES_ENDPOINT=http://127.0.0.1:${MOCK_PORT}`,
     '',
   ].join('\n'));
   console.log('Wrote a throwaway keypair and .dev.vars.');
@@ -53,15 +60,34 @@ const mock = createServer((req, res) => {
   let body = '';
   req.on('data', (chunk) => { body += chunk; });
   req.on('end', () => {
+    const codeOf = (html) => html.match(/letter-spacing:8px[^>]*>(\d{6})</)?.[1];
+
     if (req.url.includes('/smtp/email')) {
       const payload = JSON.parse(body);
       mail.push({
+        provider: 'brevo',
         to: payload.to[0].email,
         sender: payload.sender.email,
-        code: payload.htmlContent.match(/letter-spacing:8px[^>]*>(\d{6})</)?.[1],
+        replyTo: payload.replyTo.email,
+        code: codeOf(payload.htmlContent),
       });
       res.writeHead(201, { 'content-type': 'application/json' });
       res.end('{"messageId":"mock"}');
+      return;
+    }
+
+    if (req.url.includes('/v2/email/outbound-emails')) {
+      const payload = JSON.parse(body);
+      mail.push({
+        provider: 'ses',
+        to: payload.Destination.ToAddresses[0],
+        sender: payload.FromEmailAddress.match(/<(.+)>/)?.[1] ?? payload.FromEmailAddress,
+        replyTo: payload.ReplyToAddresses[0],
+        code: codeOf(payload.Content.Simple.Body.Html.Data),
+        authorization: req.headers.authorization ?? '',
+      });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"MessageId":"mock"}');
       return;
     }
     discordCalls.push({ method: req.method, path: req.url });
@@ -149,7 +175,21 @@ check('the reply masks the address', !text(r).includes('shreyash@pitt.edu'), tex
 await settle();
 check('the plus tag is stripped before sending', mail[0]?.to === 'shreyash@pitt.edu', mail[0]?.to);
 check('it is sent from the bot address', mail[0]?.sender === 'verify@steelhacks.org', mail[0]?.sender);
+check('replies go to the club inbox', mail[0]?.replyTo === 'pittcsc@gmail.com', mail[0]?.replyTo);
 check('the email carries a six-digit code', /^\d{6}$/.test(mail[0]?.code ?? ''), String(mail[0]?.code));
+console.log(`      (mail provider under test: ${mail[0]?.provider})`);
+if (mail[0]?.provider === 'ses') {
+  // SES signs as `ses` even though the host is email.<region>.amazonaws.com.
+  // Getting this wrong is a signature mismatch on every send.
+  // Credential=<key>/<date>/<region>/<service>/aws4_request
+  const scope = mail[0].authorization.match(
+    /Credential=[^/]+\/(\d{8})\/([^/]+)\/([^/]+)\/([^,]+)/);
+  check('SES request is SigV4 signed', mail[0].authorization.startsWith('AWS4-HMAC-SHA256'),
+    mail[0].authorization.slice(0, 40));
+  check('SES is signed with service "ses", not "email"', scope?.[3] === 'ses', String(scope?.[3]));
+  check('the credential scope is region-correct', scope?.[2] === 'us-east-1', String(scope?.[2]));
+  check('the credential scope terminates correctly', scope?.[4] === 'aws4_request', String(scope?.[4]));
+}
 
 r = await send(submit('verify:code', 'code', '000000', 'member-1'));
 check('a wrong code is counted', text(r).includes('4 tries left'), text(r));

@@ -2,14 +2,19 @@ name = "pittcsc-verify-bot"
 main = "src/index.js"
 compatibility_date = "2025-01-01"
 
-# Public values. The bot token, Brevo key and hash pepper are secrets --
-# see README, "Secrets".
+# Public values. Tokens and keys are secrets -- see README, "Secrets".
 [vars]
 DISCORD_APPLICATION_ID = ""
 DISCORD_PUBLIC_KEY = ""
-BREVO_SENDER_EMAIL = "verify@steelhacks.org"
-BREVO_SENDER_NAME = "Pitt CSC"
-BREVO_REPLY_TO = "pittcsc@gmail.com"
+
+# "brevo" or "ses". Sender identity is shared by both.
+MAIL_PROVIDER = "brevo"
+MAIL_SENDER_EMAIL = "verify@steelhacks.org"
+MAIL_SENDER_NAME = "Pitt CSC"
+MAIL_REPLY_TO = "pittcsc@gmail.com"
+
+# Only read when MAIL_PROVIDER = "ses".
+AWS_REGION = "us-east-1"
 
 [[d1_databases]]
 binding = "DB"

@@ -1,4 +1,10 @@
 # Copy to .dev.vars for local `wrangler dev`. Never commit .dev.vars.
 DISCORD_TOKEN=
-BREVO_API_KEY=
 EMAIL_HASH_PEPPER=
+
+# MAIL_PROVIDER=brevo
+BREVO_API_KEY=
+
+# MAIL_PROVIDER=ses
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=

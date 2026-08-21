@@ -15,6 +15,7 @@
     "check": "node scripts/local-check.mjs"
   },
   "dependencies": {
+    "aws4fetch": "^1.0.20",
     "discord-interactions": "^4.1.0"
   },
   "devDependencies": {
