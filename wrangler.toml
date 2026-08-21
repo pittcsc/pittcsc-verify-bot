@@ -4,8 +4,8 @@ compatibility_date = "2025-01-01"
 
 # Public values. Tokens and keys are secrets -- see README, "Secrets".
 [vars]
-DISCORD_APPLICATION_ID = ""
-DISCORD_PUBLIC_KEY = ""
+DISCORD_APPLICATION_ID = "1540476485633314836"
+DISCORD_PUBLIC_KEY = "30035afcacc5787f552d64ec08202bdf53e7506e18376d1056066e77b589ff54"
 
 # "ses" or "brevo". Sender identity is shared by both.
 MAIL_PROVIDER = "ses"
