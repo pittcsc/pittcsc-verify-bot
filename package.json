@@ -12,7 +12,8 @@
     "migrate:remote": "wrangler d1 migrations apply pittcsc-verify --remote",
     "tail": "wrangler tail",
     "test": "vitest run",
-    "check": "node scripts/local-check.mjs"
+    "check": "node scripts/local-check.mjs",
+    "ses:preflight": "node scripts/ses-preflight.mjs"
   },
   "dependencies": {
     "aws4fetch": "^1.0.20",

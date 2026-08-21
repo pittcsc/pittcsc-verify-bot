@@ -49,6 +49,16 @@ if (!existsSync(KEY_PATH)) {
   process.exit(0);
 }
 
+// Read the configured sender rather than hardcoding one, so changing the
+// sending domain does not break this check.
+const config = readFileSync('wrangler.toml', 'utf8');
+const devVars = existsSync('.dev.vars') ? readFileSync('.dev.vars', 'utf8') : '';
+const setting = (key) =>
+  devVars.match(new RegExp(`^${key}=(.+)$`, 'm'))?.[1].trim()
+  ?? config.match(new RegExp(`^${key}\\s*=\\s*"(.+)"$`, 'm'))?.[1];
+const EXPECTED_SENDER = setting('MAIL_SENDER_EMAIL');
+const EXPECTED_REPLY_TO = setting('MAIL_REPLY_TO');
+
 const saved = JSON.parse(readFileSync(KEY_PATH, 'utf8'));
 const privateKey = await wc.subtle.importKey('jwk', saved.jwk, { name: 'Ed25519' }, false, ['sign']);
 
@@ -174,8 +184,10 @@ check('an allowed address is accepted', text(r).toLowerCase().includes('code sen
 check('the reply masks the address', !text(r).includes('shreyash@pitt.edu'), text(r));
 await settle();
 check('the plus tag is stripped before sending', mail[0]?.to === 'shreyash@pitt.edu', mail[0]?.to);
-check('it is sent from the bot address', mail[0]?.sender === 'verify@steelhacks.org', mail[0]?.sender);
-check('replies go to the club inbox', mail[0]?.replyTo === 'pittcsc@gmail.com', mail[0]?.replyTo);
+check('it is sent from the configured address', mail[0]?.sender === EXPECTED_SENDER,
+  `${mail[0]?.sender} (expected ${EXPECTED_SENDER})`);
+check('replies go to the configured inbox', mail[0]?.replyTo === EXPECTED_REPLY_TO,
+  `${mail[0]?.replyTo} (expected ${EXPECTED_REPLY_TO})`);
 check('the email carries a six-digit code', /^\d{6}$/.test(mail[0]?.code ?? ''), String(mail[0]?.code));
 console.log(`      (mail provider under test: ${mail[0]?.provider})`);
 if (mail[0]?.provider === 'ses') {

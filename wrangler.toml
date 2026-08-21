@@ -7,9 +7,9 @@ compatibility_date = "2025-01-01"
 DISCORD_APPLICATION_ID = ""
 DISCORD_PUBLIC_KEY = ""
 
-# "brevo" or "ses". Sender identity is shared by both.
-MAIL_PROVIDER = "brevo"
-MAIL_SENDER_EMAIL = "verify@steelhacks.org"
+# "ses" or "brevo". Sender identity is shared by both.
+MAIL_PROVIDER = "ses"
+MAIL_SENDER_EMAIL = "verify@pittcsc.org"
 MAIL_SENDER_NAME = "Pitt CSC"
 MAIL_REPLY_TO = "pittcsc@gmail.com"
 

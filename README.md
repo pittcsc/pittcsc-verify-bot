@@ -7,7 +7,8 @@ other school later takes one message and no redeploy.
 
 A Cloudflare Worker on the free plan receives interactions and Cloudflare D1
 stores state, both comfortably inside their free tiers. Mail goes out through
-either Brevo or Amazon SES, chosen with one environment variable.
+Amazon SES, with a Brevo transport kept as a fallback; `MAIL_PROVIDER` picks
+between them.
 
 ## How it works
 
@@ -109,7 +110,8 @@ Then the mail provider, per the next section.
 `MAIL_PROVIDER` in `wrangler.toml` selects the transport. `MAIL_SENDER_EMAIL`,
 `MAIL_SENDER_NAME` and `MAIL_REPLY_TO` apply to both.
 
-**Brevo** (default):
+**Brevo** (fallback), if you ever need to move off SES in a hurry — set
+`MAIL_PROVIDER = "brevo"` and:
 
 ```bash
 npx wrangler secret put BREVO_API_KEY
@@ -120,29 +122,59 @@ can be revoked on its own. Add the sender address under Brevo's senders;
 `steelhacks.org` is already authenticated there, so the address needs no mailbox
 of its own.
 
-**Amazon SES**: set `MAIL_PROVIDER = "ses"` and `AWS_REGION`, then:
+**Amazon SES** (default). Four steps, in this order, and the order matters.
+
+**a. Verify the sending domain.** In the SES console, create a domain identity
+for `pittcsc.org` and enable Easy DKIM. SES gives you three CNAME records; add
+them at your DNS host (NS1) and wait for the status to go green.
+
+DKIM alignment is what satisfies DMARC, so no SPF change is strictly required.
+Note that `pittcsc.org` already publishes `v=spf1 include:mailgun.org ~all`. If
+you later add a DMARC policy stricter than `p=none`, either add
+`include:amazonses.com` to that record or give SES a custom MAIL FROM
+subdomain.
+
+**b. Leave the sandbox.** New accounts can only send to addresses they have
+already verified, capped at 200 a day, which a verification bot cannot work
+under. Request production access from the SES console: pick **Transactional**,
+give a website URL, and confirm you handle bounces. AWS replies within about 24
+hours, faster when the domain above is already verified.
+
+Check where you stand at any point:
+
+```bash
+npm run ses:preflight
+```
+
+It reports sandbox status, verified identities and their DKIM records, and with
+`-- --send you@pitt.edu` puts a real message through the Worker's own send path.
+
+**c. Create a send-only IAM user** and give it exactly this policy, nothing
+more:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": "ses:SendEmail",
+    "Resource": "arn:aws:ses:us-east-1:<account-id>:identity/pittcsc.org"
+  }]
+}
+```
+
+**d. Give the Worker its keys:**
 
 ```bash
 npx wrangler secret put AWS_ACCESS_KEY_ID
 npx wrangler secret put AWS_SECRET_ACCESS_KEY
 ```
 
-Use an IAM user whose policy allows nothing but `ses:SendEmail` on the one
-sending identity. Three things to know before switching:
-
-- **The sandbox will block this bot entirely.** New SES accounts, per region,
-  can only send to *verified* addresses, capped at 200 messages per 24 hours.
-  A verification bot exists to mail addresses it has never seen, so it cannot
-  work until you request production access from the SES console. AWS responds
-  within about 24 hours.
-- **Verify the sending domain and set up DKIM** before requesting production
-  access. It is what makes the request go through quickly.
-- **Watch bounces.** People typo their address, and a typo'd `@pitt.edu` hard
-  bounces. SES puts accounts under review past roughly a 5% bounce rate.
-
-The signing detail is already handled in `src/lib/email.js`: SES lives at
-`email.<region>.amazonaws.com` but signs as service `ses`, and getting that
-wrong is a signature mismatch on every single send.
+Two things worth knowing. **Watch bounces**: people typo their address, and a
+typo'd `@pitt.edu` hard bounces; SES puts accounts under review past roughly a
+5% bounce rate. And the signing quirk is already handled in `src/lib/email.js`
+— SES lives at `email.<region>.amazonaws.com` but signs as service `ses`, and
+getting that wrong is a signature mismatch on every single send.
 
 ### 4. Deploy, then point Discord at it
 
