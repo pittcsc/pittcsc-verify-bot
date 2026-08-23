@@ -22,5 +22,10 @@
   "devDependencies": {
     "vitest": "^2.1.8",
     "wrangler": "^4.0.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pittcsc/pittcsc-verify-bot.git"
   }
 }
