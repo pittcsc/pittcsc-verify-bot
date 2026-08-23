@@ -111,6 +111,12 @@ describe('maskEmail', () => {
   });
 
   it('handles very short local parts', () => {
-    expect(maskEmail('ab@pitt.edu')).toBe('a***@pitt.edu');
+    expect(maskEmail('ab@pitt.edu')).toBe('a\u2022\u2022\u2022@pitt.edu');
+  });
+
+  it('never uses characters Discord treats as markdown', () => {
+    for (const address of ['ab@pitt.edu', 'shreyash@pitt.edu', 'first.last@pitt.edu']) {
+      expect(maskEmail(address)).not.toMatch(/[*_~`|]/);
+    }
   });
 });

@@ -106,15 +106,19 @@ export function findAllowRule(domain, rows) {
  * Keeps enough for someone to recognize their own address and not enough for a
  * shoulder surfer to learn a stranger's.
  *
+ * Uses a bullet rather than an asterisk: Discord treats `*` as markdown, so a
+ * masked address collides with any surrounding emphasis and renders mangled.
+ *
  * @param {string} email A normalized address.
- * @return {string} For example `sh---n@pitt.edu`.
+ * @return {string} For example `sh\u2022\u2022\u2022n@pitt.edu`.
  */
 export function maskEmail(email) {
+  const DOT = '\u2022';
   const at = email.lastIndexOf('@');
   const local = email.slice(0, at);
   const domain = email.slice(at);
-  if (local.length <= 2) return `${local[0]}${'*'.repeat(3)}${domain}`;
+  if (local.length <= 2) return `${local[0]}${DOT.repeat(3)}${domain}`;
   const head = local.slice(0, 2);
   const tail = local.slice(-1);
-  return `${head}${'*'.repeat(Math.max(3, local.length - 3))}${tail}${domain}`;
+  return `${head}${DOT.repeat(Math.max(3, local.length - 3))}${tail}${domain}`;
 }

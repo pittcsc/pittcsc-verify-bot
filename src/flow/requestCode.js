@@ -153,7 +153,7 @@ export async function handleEmailSubmit(interaction, env, ctx, raw) {
   );
 
   return ephemeral(
-    `Code sent to **${masked}**. It expires in ${CODE_TTL_MINUTES} minutes.\n` +
+    `Code sent to \`${masked}\`. It expires in ${CODE_TTL_MINUTES} minutes.\n` +
     'Check your spam folder if it does not show up, then press the button below.',
     buttonRow({ customId: 'verify:code', label: 'Enter code', style: ButtonStyle.SUCCESS }),
   );
