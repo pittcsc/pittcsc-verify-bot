@@ -1,24 +1,9 @@
 // /setup -- record the verified role and post the verification panel.
 
 import { listDomains, setVerifiedRole } from '../db.js';
-import {
-  ButtonStyle,
-  ComponentType,
-  ephemeral,
-  isServerManager,
-  postMessage,
-} from '../lib/discord.js';
-
-/**
- * Reads a named option off a command interaction.
- *
- * @param {object} interaction The command interaction.
- * @param {string} name The option name.
- * @return {*} The option value, or undefined.
- */
-function option(interaction, name) {
-  return (interaction.data?.options ?? []).find((entry) => entry.name === name)?.value;
-}
+import { buttonRow, ephemeral, optionValue, postMessage } from '../lib/discord.js';
+import { describeDomains } from '../lib/domains.js';
+import { START_BUTTON_ID } from '../flow/requestCode.js';
 
 /**
  * Builds the panel message that lives in the verification channel.
@@ -26,30 +11,18 @@ function option(interaction, name) {
  * @param {Array<{pattern: string}>} domains The guild's allowlist.
  * @return {object} A message create payload.
  */
-export function panelMessage(domains) {
-  const accepted = domains.length
-    ? domains.map((row) => `\`@${row.pattern}\``).join(', ')
-    : 'none configured yet';
+function panelMessage(domains) {
   return {
     embeds: [{
       title: 'Verify your email',
       description:
         'Press the button below and enter your school email address. ' +
         'You will get a six-digit code by email; type it back in and you are in.\n\n' +
-        `**Accepted domains:** ${accepted}\n\n` +
+        `**Accepted domains:** ${describeDomains(domains)}\n\n` +
         'Your address is never shown in this server, and only a salted hash of it is stored.',
       color: 0x003594,
     }],
-    components: [{
-      type: ComponentType.ACTION_ROW,
-      components: [{
-        type: ComponentType.BUTTON,
-        style: ButtonStyle.PRIMARY,
-        label: 'Verify',
-        custom_id: 'verify:start',
-        emoji: { name: '✉️' },
-      }],
-    }],
+    components: buttonRow({ customId: START_BUTTON_ID, label: 'Verify', emoji: '✉️' }),
   };
 }
 
@@ -61,12 +34,8 @@ export function panelMessage(domains) {
  * @return {Promise<Response>} The interaction response.
  */
 export async function handleSetup(interaction, env) {
-  if (!isServerManager(interaction)) {
-    return ephemeral('You need the Manage Server permission to do that.');
-  }
-
-  const roleId = option(interaction, 'role');
-  const channelId = option(interaction, 'channel') ?? interaction.channel_id;
+  const roleId = optionValue(interaction.data, 'role');
+  const channelId = optionValue(interaction.data, 'channel') ?? interaction.channel_id;
 
   await setVerifiedRole(env.DB, interaction.guild_id, roleId);
   const domains = await listDomains(env.DB, interaction.guild_id);

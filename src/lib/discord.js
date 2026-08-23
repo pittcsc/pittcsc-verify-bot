@@ -41,7 +41,7 @@ export const ButtonStyle = {
   SUCCESS: 3,
 };
 
-export const EPHEMERAL = 64;
+const EPHEMERAL = 64;
 
 const PERMISSION_MANAGE_GUILD = 1n << 5n;
 const PERMISSION_ADMINISTRATOR = 1n << 3n;
@@ -144,6 +144,19 @@ export function modalValue(interaction, customId) {
 }
 
 /**
+ * Reads a named option off a command interaction or one of its subcommands.
+ *
+ * Both carry the same `options` array, so one reader covers every command.
+ *
+ * @param {object} container An interaction's `data`, or a subcommand option.
+ * @param {string} name The option name.
+ * @return {*} The option value, or undefined when absent.
+ */
+export function optionValue(container, name) {
+  return (container?.options ?? []).find((entry) => entry.name === name)?.value;
+}
+
+/**
  * Checks whether the invoking member may run an admin command.
  *
  * Discord's `default_member_permissions` is a client-side convenience that a
@@ -161,7 +174,7 @@ export function isServerManager(interaction) {
   } catch {
     return false;
   }
-  return (bits & PERMISSION_MANAGE_GUILD) !== 0n || (bits & PERMISSION_ADMINISTRATOR) !== 0n;
+  return (bits & (PERMISSION_MANAGE_GUILD | PERMISSION_ADMINISTRATOR)) !== 0n;
 }
 
 /**

@@ -1,6 +1,5 @@
 // Dispatches an already-verified interaction to the right handler.
 
-import { getVerification, listDomains } from './db.js';
 import { handleDomain } from './commands/domain.js';
 import { handleSetup } from './commands/setup.js';
 import { handleUnverify } from './commands/unverify.js';
@@ -13,42 +12,22 @@ import {
 import {
   EMAIL_INPUT_ID,
   EMAIL_MODAL_ID,
-  emailModal,
+  START_BUTTON_ID,
   handleEmailSubmit,
+  startVerification,
 } from './flow/requestCode.js';
 import {
   InteractionType,
   ResponseType,
   ephemeral,
+  isServerManager,
   json,
   modal,
   modalValue,
 } from './lib/discord.js';
 
-/**
- * Opens the address modal, unless the member is already verified.
- *
- * @param {object} interaction The interaction that started the flow.
- * @param {object} env The Worker environment.
- * @return {Promise<Response>} The interaction response.
- */
-async function startVerification(interaction, env) {
-  const guildId = interaction.guild_id;
-  const userId = interaction.member.user.id;
-
-  const existing = await getVerification(env.DB, guildId, userId);
-  if (existing) {
-    return ephemeral(
-      'You are already verified here. If you need to switch to a different address, ask a moderator to run `/unverify` on you first.',
-    );
-  }
-
-  const domains = await listDomains(env.DB, guildId);
-  if (domains.length === 0) {
-    return ephemeral('Verification is not set up yet. A server admin needs to run `/domain add`.');
-  }
-  return modal(emailModal(domains));
-}
+/** Commands only a server manager may run. */
+const MANAGER_ONLY = new Set(['setup', 'domain', 'unverify']);
 
 /**
  * Routes one interaction.
@@ -70,6 +49,10 @@ export async function route(interaction, env, ctx) {
   }
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
+    // Gate once, here, so a new admin command cannot ship ungated by omission.
+    if (MANAGER_ONLY.has(interaction.data.name) && !isServerManager(interaction)) {
+      return ephemeral('You need the Manage Server permission to do that.');
+    }
     switch (interaction.data.name) {
       case 'verify':
         return startVerification(interaction, env);
@@ -86,9 +69,9 @@ export async function route(interaction, env, ctx) {
 
   if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
     switch (interaction.data.custom_id) {
-      case 'verify:start':
+      case START_BUTTON_ID:
         return startVerification(interaction, env);
-      case 'verify:code':
+      case CODE_MODAL_ID:
         return modal(codeModal);
       default:
         return ephemeral('That button is no longer in use.');

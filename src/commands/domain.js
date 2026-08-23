@@ -1,19 +1,8 @@
 // /domain add | remove | list -- the allowlist, editable without a redeploy.
 
 import { addDomain, listDomains, removeDomain } from '../db.js';
-import { ephemeral, isServerManager } from '../lib/discord.js';
+import { ephemeral, optionValue } from '../lib/discord.js';
 import { normalizePattern } from '../lib/domains.js';
-
-/**
- * Reads a named option out of a subcommand.
- *
- * @param {object} sub The subcommand option object.
- * @param {string} name The option name.
- * @return {*} The option value, or undefined.
- */
-function option(sub, name) {
-  return (sub.options ?? []).find((entry) => entry.name === name)?.value;
-}
 
 /**
  * Renders the allowlist as a bullet list.
@@ -40,10 +29,6 @@ function renderList(domains) {
  * @return {Promise<Response>} The interaction response.
  */
 export async function handleDomain(interaction, env) {
-  if (!isServerManager(interaction)) {
-    return ephemeral('You need the Manage Server permission to do that.');
-  }
-
   const guildId = interaction.guild_id;
   const sub = interaction.data.options[0];
 
@@ -51,7 +36,7 @@ export async function handleDomain(interaction, env) {
     return ephemeral(renderList(await listDomains(env.DB, guildId)));
   }
 
-  const pattern = normalizePattern(option(sub, 'domain'));
+  const pattern = normalizePattern(optionValue(sub, 'domain'));
   if (!pattern) {
     return ephemeral(
       'That is not a usable domain. Give me something like `pitt.edu`, `ccac.edu` or `*.edu`.',
@@ -59,7 +44,7 @@ export async function handleDomain(interaction, env) {
   }
 
   if (sub.name === 'add') {
-    const roleId = option(sub, 'role') ?? null;
+    const roleId = optionValue(sub, 'role') ?? null;
     await addDomain(env.DB, guildId, pattern, roleId);
     const role = roleId ? ` Members from it will get <@&${roleId}>.` : '';
     return ephemeral(`\`@${pattern}\` is now allowed.${role}`);

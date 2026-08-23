@@ -31,9 +31,11 @@ export function normalizeEmail(raw) {
   if (!LOCAL_RE.test(local) || local.length > 64) return null;
   if (!DOMAIN_RE.test(domain)) return null;
 
+  // Reject before stripping, so the empty-local case is decided up front
+  // rather than tested against an already-modified value.
   const plus = local.indexOf('+');
-  if (plus > 0) local = local.slice(0, plus);
   if (plus === 0) return null;
+  if (plus > 0) local = local.slice(0, plus);
 
   return { email: `${local}@${domain}`, local, domain };
 }
@@ -121,4 +123,18 @@ export function maskEmail(email) {
   const head = local.slice(0, 2);
   const tail = local.slice(-1);
   return `${head}${DOT.repeat(Math.max(3, local.length - 3))}${tail}${domain}`;
+}
+
+/**
+ * Renders an allowlist as a short inline list for a member-facing message.
+ *
+ * Shared so the verification panel and the rejection message cannot drift
+ * apart: both are telling a member the same thing.
+ *
+ * @param {Array<{pattern: string}>} rows The guild's allowlist.
+ * @return {string} A comma-separated list, or a neutral phrase when empty.
+ */
+export function describeDomains(rows) {
+  if (!rows?.length) return 'none configured yet';
+  return rows.map((row) => `\`@${row.pattern}\``).join(', ');
 }

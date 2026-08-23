@@ -1,7 +1,7 @@
 // /unverify -- an admin escape hatch for a lost account or a wrong address.
 
 import { forgetMember, getVerification } from '../db.js';
-import { ephemeral, isServerManager, removeRole } from '../lib/discord.js';
+import { ephemeral, optionValue, removeRole } from '../lib/discord.js';
 
 /**
  * Handles `/unverify`.
@@ -11,12 +11,8 @@ import { ephemeral, isServerManager, removeRole } from '../lib/discord.js';
  * @return {Promise<Response>} The interaction response.
  */
 export async function handleUnverify(interaction, env) {
-  if (!isServerManager(interaction)) {
-    return ephemeral('You need the Manage Server permission to do that.');
-  }
-
   const guildId = interaction.guild_id;
-  const targetId = (interaction.data.options ?? []).find((entry) => entry.name === 'user')?.value;
+  const targetId = optionValue(interaction.data, 'user');
   const record = await getVerification(env.DB, guildId, targetId);
 
   await forgetMember(env.DB, guildId, targetId);

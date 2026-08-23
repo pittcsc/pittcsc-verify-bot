@@ -44,7 +44,14 @@ export async function handleCodeSubmit(interaction, env, raw) {
   const userId = interaction.member.user.id;
   const now = Date.now();
 
-  const pending = await getPending(env.DB, guildId, userId);
+  // All three reads key off the guild and member alone, so none of them has to
+  // wait on another.
+  const [pending, config, domains] = await Promise.all([
+    getPending(env.DB, guildId, userId),
+    getGuildConfig(env.DB, guildId),
+    listDomains(env.DB, guildId),
+  ]);
+
   if (!pending) {
     return ephemeral('There is no code waiting for you. Start over with `/verify`.');
   }
@@ -52,27 +59,21 @@ export async function handleCodeSubmit(interaction, env, raw) {
     await clearPending(env.DB, guildId, userId);
     return ephemeral('That code expired. Start over with `/verify` to get a new one.');
   }
-  if (pending.attempts >= MAX_CODE_ATTEMPTS) {
-    await clearPending(env.DB, guildId, userId);
-    return ephemeral('Too many wrong guesses. Start over with `/verify` to get a new code.');
-  }
 
   const submitted = String(raw ?? '').trim();
   const candidate = await hashCode(env.EMAIL_HASH_PEPPER, guildId, userId, submitted);
   if (!timingSafeEqual(candidate, pending.code_hash)) {
-    await bumpAttempts(env.DB, guildId, userId);
-    const left = MAX_CODE_ATTEMPTS - (pending.attempts + 1);
+    // Decide before writing: on the last guess the row is deleted outright,
+    // rather than incremented and then immediately removed.
+    const left = MAX_CODE_ATTEMPTS - pending.attempts - 1;
     if (left <= 0) {
       await clearPending(env.DB, guildId, userId);
       return ephemeral('Too many wrong guesses. Start over with `/verify` to get a new code.');
     }
+    await bumpAttempts(env.DB, guildId, userId);
     return ephemeral(`That code is not right. ${left} ${left === 1 ? 'try' : 'tries'} left.`);
   }
 
-  const [config, domains] = await Promise.all([
-    getGuildConfig(env.DB, guildId),
-    listDomains(env.DB, guildId),
-  ]);
   const rule = findAllowRule(pending.domain, domains);
   const roleId = rule?.role_id ?? config?.verified_role_id ?? null;
 

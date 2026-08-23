@@ -6,16 +6,20 @@ import {
   MAX_SENDS_PER_HOUR,
   countRecentSends,
   findByEmailHash,
+  getVerification,
   listDomains,
   savePending,
 } from '../db.js';
-import { api, buttonRow, ephemeral, ButtonStyle } from '../lib/discord.js';
-import { findAllowRule, maskEmail, normalizeEmail } from '../lib/domains.js';
+import { api, buttonRow, ephemeral, modal, ButtonStyle } from '../lib/discord.js';
+import { describeDomains, findAllowRule, maskEmail, normalizeEmail } from '../lib/domains.js';
 import { generateCode, hashCode, hashEmail } from '../lib/hash.js';
 import { sendVerificationCode } from '../lib/email.js';
+import { CODE_MODAL_ID } from './submitCode.js';
 
 export const EMAIL_MODAL_ID = 'verify:email';
 export const EMAIL_INPUT_ID = 'address';
+export const START_BUTTON_ID = 'verify:start';
+export const NOT_SET_UP = 'Verification is not set up yet. A server admin needs to run `/domain add`.';
 
 /**
  * Builds the modal that asks for an address.
@@ -65,13 +69,28 @@ async function resolveGuildName(env, interaction) {
 }
 
 /**
- * Renders the allowlist for an error message.
+ * Opens the address modal, unless the member is already verified.
  *
- * @param {Array<{pattern: string}>} domains The guild's allowlist.
- * @return {string} A comma-separated list.
+ * Step one of the flow lives beside step two rather than in the router, so the
+ * router only dispatches and the "not set up yet" precondition has one home.
+ *
+ * @param {object} interaction The interaction that started the flow.
+ * @param {object} env The Worker environment.
+ * @return {Promise<Response>} The interaction response.
  */
-function describeDomains(domains) {
-  return domains.map((row) => `\`@${row.pattern}\``).join(', ');
+export async function startVerification(interaction, env) {
+  const [existing, domains] = await Promise.all([
+    getVerification(env.DB, interaction.guild_id, interaction.member.user.id),
+    listDomains(env.DB, interaction.guild_id),
+  ]);
+
+  if (existing) {
+    return ephemeral(
+      'You are already verified here. If you need to switch to a different address, ask a moderator to run `/unverify` on you first.',
+    );
+  }
+  if (domains.length === 0) return ephemeral(NOT_SET_UP);
+  return modal(emailModal(domains));
 }
 
 /**
@@ -93,15 +112,23 @@ export async function handleEmailSubmit(interaction, env, ctx, raw) {
   const userId = interaction.member.user.id;
   const now = Date.now();
 
-  const domains = await listDomains(env.DB, guildId);
-  if (domains.length === 0) {
-    return ephemeral('Verification is not set up yet. A server admin needs to run `/domain add`.');
-  }
-
+  // Parse first: it is pure and free, and a malformed address should not cost
+  // a database round trip.
   const parsed = normalizeEmail(raw);
   if (!parsed) {
     return ephemeral('That does not look like an email address. Try again.');
   }
+
+  // These three reads are independent of one another, and this is the longest
+  // chain standing between the member and Discord's three-second deadline.
+  const emailHash = await hashEmail(env.EMAIL_HASH_PEPPER, parsed.email);
+  const [domains, owner, recentSends] = await Promise.all([
+    listDomains(env.DB, guildId),
+    findByEmailHash(env.DB, guildId, emailHash),
+    countRecentSends(env.DB, guildId, userId, now),
+  ]);
+
+  if (domains.length === 0) return ephemeral(NOT_SET_UP);
 
   const rule = findAllowRule(parsed.domain, domains);
   if (!rule) {
@@ -110,8 +137,6 @@ export async function handleEmailSubmit(interaction, env, ctx, raw) {
     );
   }
 
-  const emailHash = await hashEmail(env.EMAIL_HASH_PEPPER, parsed.email);
-  const owner = await findByEmailHash(env.DB, guildId, emailHash);
   if (owner && owner.user_id !== userId) {
     return ephemeral(
       'That address is already linked to a different Discord account. ' +
@@ -119,7 +144,6 @@ export async function handleEmailSubmit(interaction, env, ctx, raw) {
     );
   }
 
-  const recentSends = await countRecentSends(env.DB, guildId, userId, now);
   if (recentSends >= MAX_SENDS_PER_HOUR) {
     return ephemeral(
       `You have requested ${MAX_SENDS_PER_HOUR} codes in the past hour. Wait a bit before trying again.`,
@@ -155,6 +179,6 @@ export async function handleEmailSubmit(interaction, env, ctx, raw) {
   return ephemeral(
     `Code sent to \`${masked}\`. It expires in ${CODE_TTL_MINUTES} minutes.\n` +
     'Check your spam folder if it does not show up, then press the button below.',
-    buttonRow({ customId: 'verify:code', label: 'Enter code', style: ButtonStyle.SUCCESS }),
+    buttonRow({ customId: CODE_MODAL_ID, label: 'Enter code', style: ButtonStyle.SUCCESS }),
   );
 }
