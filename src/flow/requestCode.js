@@ -9,7 +9,7 @@ import {
   listDomains,
   savePending,
 } from '../db.js';
-import { buttonRow, ephemeral, ButtonStyle } from '../lib/discord.js';
+import { api, buttonRow, ephemeral, ButtonStyle } from '../lib/discord.js';
 import { findAllowRule, maskEmail, normalizeEmail } from '../lib/domains.js';
 import { generateCode, hashCode, hashEmail } from '../lib/hash.js';
 import { sendVerificationCode } from '../lib/email.js';
@@ -39,6 +39,29 @@ export function emailModal(domains) {
       placeholder: `you@${example}`,
     }],
   };
+}
+
+/**
+ * Resolves the server's display name for the email.
+ *
+ * An HTTP interaction does not reliably carry `guild.name`, so fall back to
+ * asking the API. Getting this wrong produces a subject line reading "Your
+ * this server verification code", which looks broken and reads as spam.
+ *
+ * @param {object} env The Worker environment.
+ * @param {object} interaction The interaction payload.
+ * @return {Promise<string>} The guild name, or a neutral fallback.
+ */
+async function resolveGuildName(env, interaction) {
+  const inline = interaction.guild?.name;
+  if (inline) return inline;
+  try {
+    const guild = await api(env, 'GET', `/guilds/${interaction.guild_id}`);
+    return guild?.name || 'your server';
+  } catch (error) {
+    console.error(`guild lookup failed for ${interaction.guild_id}: ${error.message}`);
+    return 'your server';
+  }
 }
 
 /**
@@ -116,14 +139,14 @@ export async function handleEmailSubmit(interaction, env, ctx, raw) {
     now,
   });
 
-  const guildName = interaction.guild?.name ?? 'this server';
   ctx.waitUntil(
-    sendVerificationCode(env, {
+    resolveGuildName(env, interaction).then((guildName) => sendVerificationCode(env, {
       to: parsed.email,
       code,
       guildName,
+      domain: parsed.domain,
       expiryMinutes: CODE_TTL_MINUTES,
-    }).catch((error) => {
+    })).catch((error) => {
       // Never log the address itself, only that a send failed.
       console.error(`verification send failed for guild ${guildId}: ${error.message}`);
     }),

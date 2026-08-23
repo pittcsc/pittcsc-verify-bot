@@ -7,6 +7,16 @@ import { AwsClient } from 'aws4fetch';
 const DEFAULT_BREVO_URL = 'https://api.brevo.com/v3/smtp/email';
 
 /**
+ * Strips surrounding whitespace from a credential.
+ *
+ * @param {string} value A secret read from the environment.
+ * @return {string} The trimmed value.
+ */
+function clean(value) {
+  return String(value ?? '').trim();
+}
+
+/**
  * Escapes the few characters that matter inside an HTML text node.
  *
  * @param {string} value Untrusted text.
@@ -23,25 +33,62 @@ function escapeHtml(value) {
 /**
  * Renders the verification code email.
  *
+ * Deliberately contains no links or images. Nothing for a recipient to click
+ * means nothing for a filter to distrust, and it keeps the message honest:
+ * the only action is typing the code back into Discord.
+ *
  * @param {object} params Template parameters.
  * @param {string} params.code The six-digit code.
  * @param {string} params.guildName The server the code was requested from.
+ * @param {string} params.domain The email domain being verified.
  * @param {number} params.expiryMinutes Minutes until the code expires.
  * @return {string} The HTML body.
  */
-function renderCodeEmail({ code, guildName, expiryMinutes }) {
+function renderCodeEmail({ code, guildName, domain, expiryMinutes }) {
+  const server = escapeHtml(guildName);
   return `<!doctype html>
 <html>
-  <body style="margin:0;padding:24px;background:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#1a1a1a;">
+  <body style="margin:0;padding:24px;background:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#1a1a1a;line-height:1.55;">
     <div style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:12px;padding:32px;">
-      <p style="margin:0 0 16px;font-size:16px;">Someone asked to verify this address in <strong>${escapeHtml(guildName)}</strong> on Discord.</p>
-      <p style="margin:0 0 8px;font-size:14px;color:#555;">Your verification code:</p>
-      <p style="margin:0 0 24px;font-size:36px;font-weight:700;letter-spacing:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${code}</p>
-      <p style="margin:0 0 16px;font-size:14px;color:#555;">It expires in ${expiryMinutes} minutes. Head back to Discord and press <strong>Enter code</strong>.</p>
-      <p style="margin:0;font-size:13px;color:#888;">If this was not you, ignore this email. Nothing happens without the code.</p>
+      <p style="margin:0 0 20px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#003594;font-weight:700;">${server}</p>
+      <p style="margin:0 0 16px;font-size:16px;">Hey, thanks for joining <strong>${server}</strong> on Discord.</p>
+      <p style="margin:0 0 24px;font-size:15px;color:#444;">We keep the server for students only, so we just need to check that this <strong>@${escapeHtml(domain)}</strong> address is really yours. Here is your code:</p>
+      <p style="margin:0 0 24px;font-size:34px;font-weight:700;letter-spacing:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#003594;">${code}</p>
+      <p style="margin:0 0 20px;font-size:15px;color:#444;">Head back to Discord, press <strong>Enter code</strong>, and you are in. It expires in ${expiryMinutes} minutes.</p>
+      <p style="margin:0;padding-top:18px;border-top:1px solid #e8ebef;font-size:13px;color:#7b848f;">Did not do this? Someone probably mistyped their address. You can ignore this email safely, and nothing happens without the code.</p>
     </div>
   </body>
 </html>`;
+}
+
+/**
+ * Renders the plain-text alternative.
+ *
+ * An HTML-only message is itself a spam signal; every legitimate mailer sends
+ * both parts.
+ *
+ * @param {object} params Template parameters.
+ * @param {string} params.code The six-digit code.
+ * @param {string} params.guildName The requesting server's name.
+ * @param {string} params.domain The email domain being verified.
+ * @param {number} params.expiryMinutes Minutes until the code expires.
+ * @return {string} The plain-text body.
+ */
+function renderCodeText({ code, guildName, domain, expiryMinutes }) {
+  return [
+    `Hey, thanks for joining ${guildName} on Discord.`,
+    '',
+    `We keep the server for students only, so we just need to check that this`,
+    `@${domain} address is really yours. Here is your code:`,
+    '',
+    `    ${code}`,
+    '',
+    `Head back to Discord, press "Enter code", and you are in.`,
+    `It expires in ${expiryMinutes} minutes.`,
+    '',
+    'Did not do this? Someone probably mistyped their address. You can ignore',
+    'this email safely, and nothing happens without the code.',
+  ].join('\n');
 }
 
 /**
@@ -55,7 +102,7 @@ async function sendViaBrevo(env, message) {
   const response = await fetch(env.BREVO_SEND_URL || DEFAULT_BREVO_URL, {
     method: 'POST',
     headers: {
-      'api-key': env.BREVO_API_KEY,
+      'api-key': clean(env.BREVO_API_KEY),
       'content-type': 'application/json',
       accept: 'application/json',
     },
@@ -65,6 +112,7 @@ async function sendViaBrevo(env, message) {
       replyTo: { name: message.senderName, email: message.replyTo },
       subject: message.subject,
       htmlContent: message.html,
+      textContent: message.text,
     }),
   });
   if (!response.ok) {
@@ -85,13 +133,17 @@ async function sendViaBrevo(env, message) {
  * @return {Promise<void>} Resolves when SES accepts it.
  */
 async function sendViaSes(env, message) {
-  const region = env.AWS_REGION || 'us-east-1';
+  const region = clean(env.AWS_REGION) || 'us-east-1';
   const endpoint = env.SES_ENDPOINT || `https://email.${region}.amazonaws.com`;
 
+  // Trim the credentials. A secret pasted into a prompt easily picks up a
+  // trailing newline, and AWS rejects the whole request with an opaque
+  // "Invalid key=value pair in Authorization header" rather than saying the
+  // key is malformed.
   const client = new AwsClient({
-    accessKeyId: env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
-    ...(env.AWS_SESSION_TOKEN ? { sessionToken: env.AWS_SESSION_TOKEN } : {}),
+    accessKeyId: clean(env.AWS_ACCESS_KEY_ID),
+    secretAccessKey: clean(env.AWS_SECRET_ACCESS_KEY),
+    ...(env.AWS_SESSION_TOKEN ? { sessionToken: clean(env.AWS_SESSION_TOKEN) } : {}),
     service: 'ses',
     region,
   });
@@ -106,7 +158,10 @@ async function sendViaSes(env, message) {
       Content: {
         Simple: {
           Subject: { Charset: 'UTF-8', Data: message.subject },
-          Body: { Html: { Charset: 'UTF-8', Data: message.html } },
+          Body: {
+            Html: { Charset: 'UTF-8', Data: message.html },
+            Text: { Charset: 'UTF-8', Data: message.text },
+          },
         },
       },
     }),
@@ -126,10 +181,11 @@ const TRANSPORTS = { brevo: sendViaBrevo, ses: sendViaSes };
  * @param {string} params.to The recipient address.
  * @param {string} params.code The six-digit code.
  * @param {string} params.guildName The requesting server's name.
+ * @param {string} params.domain The email domain being verified.
  * @param {number} params.expiryMinutes Minutes until expiry.
  * @return {Promise<void>} Resolves when the provider accepts the message.
  */
-export async function sendVerificationCode(env, { to, code, guildName, expiryMinutes }) {
+export async function sendVerificationCode(env, { to, code, guildName, domain, expiryMinutes }) {
   const provider = (env.MAIL_PROVIDER || 'brevo').toLowerCase();
   const send = TRANSPORTS[provider];
   if (!send) {
@@ -141,6 +197,7 @@ export async function sendVerificationCode(env, { to, code, guildName, expiryMin
     senderEmail: env.MAIL_SENDER_EMAIL,
     replyTo: env.MAIL_REPLY_TO,
     subject: `Your ${guildName} verification code`,
-    html: renderCodeEmail({ code, guildName, expiryMinutes }),
+    html: renderCodeEmail({ code, guildName, domain, expiryMinutes }),
+    text: renderCodeText({ code, guildName, domain, expiryMinutes }),
   });
 }
